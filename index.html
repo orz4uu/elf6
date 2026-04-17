@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>人生財富全能模擬器 - 完整修復版</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        :root {
+            --color-ear: #16a34a;   --color-lohas: #1d4ed8; --color-heart: #ea580c;
+            --pink-accum: #fbcfe8;  --orange-retire: #fed7aa; --bg: #f8fafc;
+        }
+        body { font-family: -apple-system, "Microsoft JhengHei", sans-serif; background-color: var(--bg); margin: 0; padding: 20px; color: #334155; }
+        .container { max-width: 1200px; margin: 0 auto; display: grid; grid-template-columns: 350px 1fr; gap: 20px; }
+        @media (max-width: 900px) { .container { grid-template-columns: 1fr; } }
+        
+        /* 左側設定欄 */
+        .settings-card { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); height: fit-content; border-left: 6px solid #2563eb; }
+        .input-group { margin-bottom: 15px; }
+        label { display: block; font-size: 0.85rem; font-weight: 600; margin-bottom: 6px; color: #64748b; }
+        input[type="number"], input[type="range"] { width: 100%; box-sizing: border-box; padding: 10px; border: 1px solid #e2e8f0; border-radius: 8px; }
+        .val-display { float: right; color: #2563eb; font-weight: bold; }
+
+        /* 右側上方五格 */
+        .summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 15px; }
+        .asset-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 20px; }
+        .mini-card { background: white; padding: 15px; border-radius: 12px; text-align: center; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
+        .mini-card.ear { border-top: 5px solid var(--color-ear); }
+        .mini-card.lohas { border-top: 5px solid var(--color-lohas); }
+        .mini-card.heart { border-top: 5px solid var(--color-heart); }
+        .mini-card.total { border-left: 5px solid #ec4899; }
+        .mini-card.monthly { border-left: 5px solid #8b5cf6; }
+        .mini-label { font-size: 0.8rem; color: #64748b; font-weight: bold; }
+        .mini-value { font-size: 1.25rem; font-weight: 800; margin: 5px 0; color: #1e293b; }
+
+        /* 圖表區 */
+        .chart-card { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); }
+        .chart-wrapper { height: 400px; margin-top: 10px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="settings-card">
+        <h2>⚙️ 參數設定</h2>
+        <div class="input-group"><label>初始本金 (元)</label><input type="number" id="initCapital" value="1000000" oninput="updateAll()"></div>
+        <div class="input-group"><label>每月定期定額 (元)</label><input type="number" id="monthlyInvest" value="20000" oninput="updateAll()"></div>
+        <div class="input-group"><label>預期年化報酬率 <span id="rateVal" class="val-display">7.5%</span></label><input type="range" id="returnRate" min="0" max="15" step="0.1" value="7.5" oninput="updateAll()"></div>
+        <div class="input-group"><label>距離退休還有幾年 <span id="invYearsVal" class="val-display">30年</span></label><input type="range" id="investYears" min="1" max="50" value="30" oninput="updateAll()"></div>
+        <hr style="border:0; border-top:1px solid #eee; margin:20px 0;">
+        <div class="input-group"><label>目前年資 (年)</label><input type="number" id="currentYears" value="25" oninput="updateAll()"></div>
+        <div class="input-group"><label>投保薪資 (最高45800)</label><input type="number" id="avgSalary" value="45800" oninput="updateAll()"></div>
+    </div>
+
+    <div class="main-content">
+        <div class="summary-grid">
+            <div class="mini-card ear"><div class="mini-label">耳順領 (60歲)</div><div class="mini-value" id="val60">$0</div><div class="mini-label" style="font-size:0.7rem;">(-20% 減給)</div></div>
+            <div class="mini-card lohas"><div class="mini-label">樂活領 (65歲)</div><div class="mini-value" id="val65">$0</div><div class="mini-label" style="font-size:0.7rem;">(標準領取)</div></div>
+            <div class="mini-card heart"><div class="mini-label">從心領 (70歲)</div><div class="mini-value" id="val70">$0</div><div class="mini-label" style="font-size:0.7rem;">(+20% 展延)</div></div>
+        </div>
+
+        <div class="asset-grid">
+            <div class="mini-card total"><div class="mini-label">退休時累積總資產</div><div class="mini-value" id="totalAsset">$0</div></div>
+            <div class="mini-card monthly"><div class="mini-label">4% 法則每月提領</div><div class="mini-value" id="monthlyWithdraw">$0</div></div>
+        </div>
+
+        <div class="chart-card">
+            <h3>📈 人生財富生命週期圖</h3>
+            <div style="font-size: 0.8rem; color: #64748b; margin-bottom: 10px;">■ 淡粉：資產累積期 | ■ 粉橘：退休提領期</div>
+            <div class="chart-wrapper"><canvas id="lifeChart"></canvas></div>
+        </div>
+    </div>
+</div>
+
+<script>
+    let lifeChart;
+    function formatCurrency(num) { return '$' + Math.round(num).toLocaleString(); }
+    
+    function updateAll() {
+        // 獲取數值
+        const init = parseFloat(document.getElementById('initCapital').value) || 0;
+        const monthly = parseFloat(document.getElementById('monthlyInvest').value) || 0;
+        const rate = (parseFloat(document.getElementById('returnRate').value) || 0) / 100 / 12;
+        const invY = parseInt(document.getElementById('investYears').value);
+        const sal = parseFloat(document.getElementById('avgSalary').value) || 0;
+        const curY = parseFloat(document.getElementById('currentYears').value) || 0;
+
+        document.getElementById('rateVal').innerText = document.getElementById('returnRate').value + '%';
+        document.getElementById('invYearsVal').innerText = invY + '年';
+
+        // 勞保簡易計算
+        const basePension = (curY + invY) * sal * 0.0155;
+        document.getElementById('val60').innerText = formatCurrency(basePension * 0.8);
+        document.getElementById('val65').innerText = formatCurrency(basePension);
+        document.getElementById('val70').innerText = formatCurrency(basePension * 1.2);
+
+        // 資產模擬
+        let currentAsset = init;
+        const labels = [], data = [], colors = [];
+        
+        for(let y=0; y<=invY; y++) {
+            labels.push('第'+y+'年');
+            data.push(Math.round(currentAsset));
+            colors.push('#fbcfe8'); // 淡粉
+            for(let m=0; m<12; m++) { currentAsset = (currentAsset + monthly) * (1 + rate); }
+        }
+
+        const finalAccum = currentAsset;
+        document.getElementById('totalAsset').innerText = formatCurrency(finalAccum);
+        document.getElementById('monthlyWithdraw').innerText = formatCurrency((finalAccum * 0.04) / 12);
+
+        // 提領期模擬 (假設退休後 30 年)
+        const withdrawAmount = finalAccum * 0.04;
+        for(let y=1; y<=30; y++) {
+            labels.push('退休'+y+'年');
+            currentAsset = (currentAsset - withdrawAmount) * (1 + (rate * 12));
+            data.push(Math.max(0, Math.round(currentAsset)));
+            colors.push('#fed7aa'); // 粉橘
+        }
+
+        if (lifeChart) lifeChart.destroy();
+        lifeChart = new Chart(document.getElementById('lifeChart'), {
+            type: 'bar',
+            data: { labels: labels, datasets: [{ label: '總資產', data: data, backgroundColor: colors }] },
+            options: { 
+                responsive: true, maintainAspectRatio: false,
+                scales: { y: { ticks: { callback: v => (v/10000).toFixed(0) + '萬' } } }
+            }
+        });
+    }
+    window.onload = updateAll;
+</script>
+</body>
+</html>
